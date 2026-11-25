@@ -3,8 +3,9 @@ import { useAuth } from "../../context/AuthContext.tsx";
 import { useNavigate } from "react-router-dom";
 import { get } from "../../services/http.ts";
 import AddDeviceModal from "../../components/device/AddDeviceModal.tsx";
-import { RefreshCw } from "lucide-react";
+import { Bluetooth, RefreshCw } from "lucide-react";
 import type Device from "../../types/Device.ts";
+import { useBleProvisioning } from "../../hooks/useBleProvisioning.ts";
 
 const Home = () => {
   const { user } = useAuth();
@@ -12,6 +13,7 @@ const Home = () => {
   const [devices, setDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(true);
   const [modal, setModal] = useState(false);
+  const ble = useBleProvisioning();
 
   const apiUrl = import.meta.env.VITE_API_BASE_URL;
 
@@ -30,6 +32,14 @@ const Home = () => {
 
   const handleDeviceClick = (deviceId: number) => {
     navigate(`/devices/${deviceId.toString()}`);
+  };
+
+  const handleAddDeviceClick = async () => {
+    setModal(true);
+    const result = await ble.connect();
+    if (result === "cancelled") {
+      setModal(false);
+    }
   };
 
   return (
@@ -79,13 +89,23 @@ const Home = () => {
 
         <h2 className="text-lg font-semibold mb-3 px-1 flex items-center justify-between">
           Your Devices
-          <button
-            className="btn btn-sm btn-circle btn-ghost p-1"
-            onClick={fetchDevices}
-            title="Refresh devices"
-          >
-            <RefreshCw />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              className="btn btn-sm btn-ghost text-primary gap-1.5"
+              onClick={() => navigate("/provision")}
+              title="Provision ESP32 Wi-Fi via Bluetooth"
+            >
+              <Bluetooth className="w-4 h-4" />
+              <span className="text-xs font-semibold">Wi-Fi Setup</span>
+            </button>
+            <button
+              className="btn btn-sm btn-circle btn-ghost p-1"
+              onClick={fetchDevices}
+              title="Refresh devices"
+            >
+              <RefreshCw />
+            </button>
+          </div>
         </h2>
 
         {loading ? (
@@ -143,7 +163,7 @@ const Home = () => {
                 </div>
               </div>
             ))}
-            <button onClick={() => setModal(!modal)}>
+            <button type="button" onClick={() => void handleAddDeviceClick()}>
               <div className="card border-2 border-dashed border-base-300 bg-transparent hover:border-primary hover:bg-base-100/50 transition-colors cursor-pointer flex items-center justify-center min-h-[5rem]">
                 <div className="flex flex-col items-center gap-1 py-4 text-base-content/40">
                   <svg
@@ -171,6 +191,7 @@ const Home = () => {
         isOpen={modal}
         onClose={() => setModal(false)}
         onSuccess={fetchDevices}
+        ble={ble}
       />
     </div>
   );
