@@ -278,14 +278,19 @@ export const useBleProvisioning = () => {
       showStatus("Connected! Enter your Wi-Fi credentials below.", "ok");
       return "connected";
     } catch (err) {
-      if (err instanceof DOMException && err.name === "NotFoundError") {
+      const message = err instanceof Error ? err.message : String(err);
+
+      if (
+        err instanceof DOMException &&
+        err.name === "NotFoundError" &&
+        /cancel/i.test(message)
+      ) {
         // User dismissed the browser Bluetooth chooser without picking a device.
         setStep("idle");
         setStatus(null);
         return "cancelled";
       }
 
-      const message = err instanceof Error ? err.message : String(err);
       setStep("idle");
       showStatus(`Connection error: ${message}`, "err");
       return "error";

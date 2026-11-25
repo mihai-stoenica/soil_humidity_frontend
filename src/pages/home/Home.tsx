@@ -89,23 +89,13 @@ const Home = () => {
 
         <h2 className="text-lg font-semibold mb-3 px-1 flex items-center justify-between">
           Your Devices
-          <div className="flex items-center gap-1">
-            <button
-              className="btn btn-sm btn-ghost text-primary gap-1.5"
-              onClick={() => navigate("/provision")}
-              title="Provision ESP32 Wi-Fi via Bluetooth"
-            >
-              <Bluetooth className="w-4 h-4" />
-              <span className="text-xs font-semibold">Wi-Fi Setup</span>
-            </button>
-            <button
-              className="btn btn-sm btn-circle btn-ghost p-1"
-              onClick={fetchDevices}
-              title="Refresh devices"
-            >
-              <RefreshCw />
-            </button>
-          </div>
+          <button
+            className="btn btn-sm btn-circle btn-ghost p-1"
+            onClick={fetchDevices}
+            title="Refresh devices"
+          >
+            <RefreshCw />
+          </button>
         </h2>
 
         {loading ? (
@@ -165,22 +155,28 @@ const Home = () => {
             ))}
             <button type="button" onClick={() => void handleAddDeviceClick()}>
               <div className="card border-2 border-dashed border-base-300 bg-transparent hover:border-primary hover:bg-base-100/50 transition-colors cursor-pointer flex items-center justify-center min-h-[5rem]">
-                <div className="flex flex-col items-center gap-1 py-4 text-base-content/40">
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    strokeWidth={2}
-                    stroke="currentColor"
-                    className="w-6 h-6"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M12 4.5v15m7.5-7.5h-15"
-                    />
-                  </svg>
+                <div className="flex flex-col items-center gap-1 py-4 text-base-content/50">
+                  <div className="flex items-center gap-1 text-primary">
+                    <Bluetooth className="w-5 h-5" />
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      strokeWidth={2}
+                      stroke="currentColor"
+                      className="w-5 h-5"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M12 4.5v15m7.5-7.5h-15"
+                      />
+                    </svg>
+                  </div>
                   <span className="text-xs font-bold">Add Device</span>
+                  <span className="text-[11px] opacity-70">
+                    Bluetooth &amp; Wi-Fi Setup
+                  </span>
                 </div>
               </div>
             </button>
