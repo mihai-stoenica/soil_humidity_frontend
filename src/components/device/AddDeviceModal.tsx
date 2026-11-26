@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   AlertCircle,
@@ -10,7 +10,11 @@ import {
   Info,
 } from "lucide-react";
 import { post } from "../../services/http.ts";
-import type { UseBleProvisioningReturn } from "../../hooks/useBleProvisioning.ts";
+import type {
+  BleWifiNetwork,
+  UseBleProvisioningReturn,
+} from "../../hooks/useBleProvisioning.ts";
+import WifiNetworkPicker from "./WifiNetworkPicker.tsx";
 
 interface AddDeviceModalProps {
   isOpen: boolean;
@@ -34,21 +38,41 @@ const AddDeviceModal = ({
   const [ssid, setSsid] = useState("");
   const [wifiPassword, setWifiPassword] = useState("");
   const [showWifiPassword, setShowWifiPassword] = useState(false);
+  const [manualSsidMode, setManualSsidMode] = useState(false);
   const [manualMode, setManualMode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
+
   const apiUrl = import.meta.env.VITE_API_BASE_URL;
+
+  const selectedNetwork =
+    !manualSsidMode && ble.hasScanSupport
+      ? (ble.networks.find((n) => n.ssid === ssid) ?? null)
+      : null;
 
   const handleClose = () => {
     setError(null);
     setManualMode(false);
+    setManualSsidMode(false);
     setSsid("");
     setWifiPassword("");
     setShowWifiPassword(false);
     setFormData({ name: "", apiKey: "", secret: "", w_time: "0" });
     ble.reset();
     onClose();
+  };
+
+  const handleSelectNetwork = (network: BleWifiNetwork) => {
+    setSsid(network.ssid);
+    if (!network.locked) {
+      setWifiPassword("");
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      passwordInputRef.current?.focus();
+    });
   };
 
   const handleWifiSubmit = async (e: FormEvent<HTMLFormElement>) => {
@@ -266,55 +290,73 @@ const AddDeviceModal = ({
                 </div>
               )}
 
-              <div className="form-control w-full">
-                <label className="label" htmlFor="modal-wifi-ssid">
-                  <span className="label-text">Wi-Fi Network Name (SSID)</span>
-                </label>
-                <input
-                  id="modal-wifi-ssid"
-                  type="text"
-                  className="input input-bordered w-full"
-                  placeholder="e.g. Home_WiFi"
-                  value={ssid}
-                  onChange={(e) => setSsid(e.target.value)}
-                  required
-                  disabled={ble.isProvisioning}
-                  autoComplete="off"
-                />
-              </div>
+              <WifiNetworkPicker
+                inputId="modal-wifi-ssid"
+                networks={ble.networks}
+                isScanning={ble.isScanning}
+                hasScanSupport={ble.hasScanSupport}
+                selectedSsid={ssid}
+                manualSsidMode={manualSsidMode}
+                disabled={ble.isProvisioning}
+                onSelectNetwork={handleSelectNetwork}
+                onManualSsidChange={setSsid}
+                onRescan={() => void ble.rescanNetworks()}
+                onToggleManualSsidMode={(manual) => {
+                  setManualSsidMode(manual);
+                  if (!manual) {
+                    setSsid("");
+                    setWifiPassword("");
+                  }
+                }}
+              />
 
-              <div className="form-control w-full">
-                <label className="label" htmlFor="modal-wifi-password">
-                  <span className="label-text">Wi-Fi Password</span>
-                </label>
-                <div className="relative">
-                  <input
-                    id="modal-wifi-password"
-                    type={showWifiPassword ? "text" : "password"}
-                    className="input input-bordered w-full pr-11"
-                    placeholder="Enter Wi-Fi password"
-                    value={wifiPassword}
-                    onChange={(e) => setWifiPassword(e.target.value)}
-                    disabled={ble.isProvisioning}
-                    autoComplete="off"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowWifiPassword((prev) => !prev)}
-                    disabled={ble.isProvisioning}
-                    className="btn btn-ghost btn-xs btn-circle absolute right-2 top-1/2 -translate-y-1/2"
-                    aria-label={
-                      showWifiPassword ? "Hide password" : "Show password"
-                    }
-                  >
-                    {showWifiPassword ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
+              {(!ble.hasScanSupport || manualSsidMode || ssid.trim()) &&
+                (selectedNetwork && !selectedNetwork.locked ? (
+                  <p className="text-xs text-base-content/60 px-1">
+                    <span className="font-semibold text-base-content">
+                      {selectedNetwork.ssid}
+                    </span>{" "}
+                    is an open network — no password required.
+                  </p>
+                ) : (
+                  <div className="form-control w-full">
+                    <label className="label" htmlFor="modal-wifi-password">
+                      <span className="label-text">
+                        {selectedNetwork
+                          ? `Password for "${selectedNetwork.ssid}"`
+                          : "Wi-Fi Password"}
+                      </span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        ref={passwordInputRef}
+                        id="modal-wifi-password"
+                        type={showWifiPassword ? "text" : "password"}
+                        className="input input-bordered w-full pr-11"
+                        placeholder="Enter Wi-Fi password"
+                        value={wifiPassword}
+                        onChange={(e) => setWifiPassword(e.target.value)}
+                        disabled={ble.isProvisioning}
+                        autoComplete="off"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowWifiPassword((prev) => !prev)}
+                        disabled={ble.isProvisioning}
+                        className="btn btn-ghost btn-xs btn-circle absolute right-2 top-1/2 -translate-y-1/2"
+                        aria-label={
+                          showWifiPassword ? "Hide password" : "Show password"
+                        }
+                      >
+                        {showWifiPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                ))}
 
               <div className="modal-action mt-6">
                 <button

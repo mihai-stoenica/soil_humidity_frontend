@@ -4,6 +4,7 @@ export const BLE_SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
 export const BLE_CRED_CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a9";
 export const BLE_STATUS_CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26aa";
 export const BLE_INFO_CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26ab";
+export const BLE_SCAN_CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26ac";
 export const BLE_DEVICE_NAME = "PROV_MyESP32";
 export const BLE_CHUNK_SIZE = 20;
 
@@ -17,6 +18,12 @@ export interface BleStatusMessage {
 export interface BleDeviceKeys {
   apiKey: string;
   secret: string;
+}
+
+export interface BleWifiNetwork {
+  ssid: string;
+  rssi: number;
+  locked: boolean;
 }
 
 export type BleProvisionStep =
@@ -34,11 +41,78 @@ interface DeviceInfoPayload {
   secret?: string;
 }
 
+interface RawScanNetwork {
+  s?: unknown;
+  ssid?: unknown;
+  r?: unknown;
+  rssi?: unknown;
+  l?: unknown;
+  locked?: unknown;
+  o?: unknown;
+  open?: unknown;
+}
+
+const parseWifiNetworks = (raw: string): BleWifiNetwork[] => {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+
+    const bySsid = new Map<string, BleWifiNetwork>();
+
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== "object") continue;
+      const item = entry as RawScanNetwork;
+      const rawSsid =
+        typeof item.s === "string"
+          ? item.s
+          : typeof item.ssid === "string"
+            ? item.ssid
+            : "";
+      const ssid = rawSsid.trim();
+      if (!ssid) continue;
+
+      const rssi =
+        typeof item.r === "number"
+          ? item.r
+          : typeof item.rssi === "number"
+            ? item.rssi
+            : -100;
+
+      let locked = true;
+      if (typeof item.l === "boolean") {
+        locked = item.l;
+      } else if (typeof item.l === "number") {
+        locked = item.l !== 0;
+      } else if (typeof item.locked === "boolean") {
+        locked = item.locked;
+      } else if (typeof item.o === "boolean") {
+        locked = !item.o;
+      } else if (typeof item.o === "number") {
+        locked = item.o === 0;
+      } else if (typeof item.open === "boolean") {
+        locked = !item.open;
+      }
+
+      const existing = bySsid.get(ssid);
+      if (!existing || rssi > existing.rssi) {
+        bySsid.set(ssid, { ssid, rssi, locked });
+      }
+    }
+
+    return Array.from(bySsid.values()).sort((a, b) => b.rssi - a.rssi);
+  } catch {
+    return [];
+  }
+};
+
 export const useBleProvisioning = () => {
   const [step, setStep] = useState<BleProvisionStep>("idle");
   const [isConnected, setIsConnected] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [isProvisioning, setIsProvisioning] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
+  const [hasScanSupport, setHasScanSupport] = useState(false);
+  const [networks, setNetworks] = useState<BleWifiNetwork[]>([]);
   const [isWifiConnected, setIsWifiConnected] = useState(false);
   const [deviceName, setDeviceName] = useState("");
   const [deviceKeys, setDeviceKeys] = useState<BleDeviceKeys | null>(null);
@@ -48,6 +122,8 @@ export const useBleProvisioning = () => {
   const credCharRef = useRef<BluetoothRemoteGATTCharacteristic | null>(null);
   const statusCharRef = useRef<BluetoothRemoteGATTCharacteristic | null>(null);
   const infoCharRef = useRef<BluetoothRemoteGATTCharacteristic | null>(null);
+  const scanCharRef = useRef<BluetoothRemoteGATTCharacteristic | null>(null);
+  const scanFallbackTimerRef = useRef<number | null>(null);
   const hasDeviceKeysRef = useRef(false);
 
   const isBluetoothSupported =
@@ -55,6 +131,13 @@ export const useBleProvisioning = () => {
 
   const showStatus = useCallback((message: string, type: BleStatusType) => {
     setStatus({ message, type });
+  }, []);
+
+  const clearScanFallbackTimer = useCallback(() => {
+    if (scanFallbackTimerRef.current !== null) {
+      window.clearTimeout(scanFallbackTimerRef.current);
+      scanFallbackTimerRef.current = null;
+    }
   }, []);
 
   const readDeviceKeysFromInfoChar =
@@ -75,6 +158,29 @@ export const useBleProvisioning = () => {
 
       return null;
     }, []);
+
+  const readNetworksFromScanChar = useCallback(async (): Promise<
+    BleWifiNetwork[]
+  > => {
+    const scanChar = scanCharRef.current;
+    if (!scanChar) return [];
+
+    try {
+      const value = await scanChar.readValue();
+      const raw = new TextDecoder("utf-8").decode(value);
+      const parsed = parseWifiNetworks(raw);
+      setNetworks(parsed);
+      return parsed;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const handleScanNotification = useCallback(async () => {
+    clearScanFallbackTimer();
+    await readNetworksFromScanChar();
+    setIsScanning(false);
+  }, [clearScanFallbackTimer, readNetworksFromScanChar]);
 
   const handleStatusNotification = useCallback(
     async (event: Event) => {
@@ -118,6 +224,10 @@ export const useBleProvisioning = () => {
             `Wi-Fi failed: ${data.reason || "Check credentials"}`,
             "err",
           );
+        } else if (data.status === "scan_ready") {
+          clearScanFallbackTimer();
+          await readNetworksFromScanChar();
+          setIsScanning(false);
         } else {
           showStatus(`Device message: ${raw}`, "info");
         }
@@ -125,10 +235,16 @@ export const useBleProvisioning = () => {
         showStatus(`Device message: ${raw}`, "info");
       }
     },
-    [readDeviceKeysFromInfoChar, showStatus],
+    [
+      clearScanFallbackTimer,
+      readDeviceKeysFromInfoChar,
+      readNetworksFromScanChar,
+      showStatus,
+    ],
   );
 
   const cleanupListeners = useCallback(() => {
+    clearScanFallbackTimer();
     if (statusCharRef.current) {
       statusCharRef.current.removeEventListener(
         "characteristicvaluechanged",
@@ -136,15 +252,29 @@ export const useBleProvisioning = () => {
       );
       statusCharRef.current = null;
     }
+    if (scanCharRef.current) {
+      scanCharRef.current.removeEventListener(
+        "characteristicvaluechanged",
+        handleScanNotification,
+      );
+      scanCharRef.current = null;
+    }
     credCharRef.current = null;
     infoCharRef.current = null;
-  }, [handleStatusNotification]);
+  }, [
+    clearScanFallbackTimer,
+    handleScanNotification,
+    handleStatusNotification,
+  ]);
 
   const handleDisconnected = useCallback(() => {
     cleanupListeners();
     setIsConnected(false);
     setIsConnecting(false);
     setIsProvisioning(false);
+    setIsScanning(false);
+    setHasScanSupport(false);
+    setNetworks([]);
     setDeviceName("");
 
     // Keep the claim step active if the ESP32 shuts down BLE right after handing over keys.
@@ -179,6 +309,9 @@ export const useBleProvisioning = () => {
       setIsConnected(false);
       setIsConnecting(false);
       setIsProvisioning(false);
+      setIsScanning(false);
+      setHasScanSupport(false);
+      setNetworks([]);
       setDeviceName("");
       if (!hasDeviceKeysRef.current) {
         setStep("idle");
@@ -200,6 +333,9 @@ export const useBleProvisioning = () => {
     setIsConnected(false);
     setIsConnecting(false);
     setIsProvisioning(false);
+    setIsScanning(false);
+    setHasScanSupport(false);
+    setNetworks([]);
     setIsWifiConnected(false);
     setDeviceName("");
     setDeviceKeys(null);
@@ -220,6 +356,9 @@ export const useBleProvisioning = () => {
 
     hasDeviceKeysRef.current = false;
     setDeviceKeys(null);
+    setNetworks([]);
+    setHasScanSupport(false);
+    setIsScanning(false);
     setIsWifiConnected(false);
     setIsConnecting(true);
     setStep("connecting");
@@ -262,6 +401,14 @@ export const useBleProvisioning = () => {
         infoChar = null;
       }
 
+      let scanChar: BluetoothRemoteGATTCharacteristic | null = null;
+      try {
+        scanChar = await service.getCharacteristic(BLE_SCAN_CHAR_UUID);
+      } catch {
+        // Optional characteristic: older firmware falls back to manual SSID entry.
+        scanChar = null;
+      }
+
       await statusChar.startNotifications();
       statusChar.addEventListener(
         "characteristicvaluechanged",
@@ -271,11 +418,40 @@ export const useBleProvisioning = () => {
       credCharRef.current = credChar;
       statusCharRef.current = statusChar;
       infoCharRef.current = infoChar;
+      scanCharRef.current = scanChar;
+
+      if (scanChar) {
+        setHasScanSupport(true);
+        try {
+          await scanChar.startNotifications();
+          scanChar.addEventListener(
+            "characteristicvaluechanged",
+            handleScanNotification,
+          );
+        } catch {
+          // Firmware may expose SCAN_CHAR_UUID as READ-only without NOTIFY/BLE2902.
+        }
+      }
 
       setDeviceName(device.name || "ESP32");
       setIsConnected(true);
       setStep("wifi");
-      showStatus("Connected! Enter your Wi-Fi credentials below.", "ok");
+
+      if (scanChar) {
+        setIsScanning(true);
+        showStatus("Connected! Loading nearby Wi-Fi networks...", "info");
+        const initialNetworks = await readNetworksFromScanChar();
+        setIsScanning(false);
+        showStatus(
+          initialNetworks.length > 0
+            ? "Connected! Pick a Wi-Fi network below."
+            : "Connected! Enter your Wi-Fi credentials below.",
+          "ok",
+        );
+      } else {
+        showStatus("Connected! Enter your Wi-Fi credentials below.", "ok");
+      }
+
       return "connected";
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -297,7 +473,38 @@ export const useBleProvisioning = () => {
     } finally {
       setIsConnecting(false);
     }
-  }, [handleDisconnected, handleStatusNotification, showStatus]);
+  }, [
+    handleDisconnected,
+    handleScanNotification,
+    handleStatusNotification,
+    readNetworksFromScanChar,
+    showStatus,
+  ]);
+
+  const rescanNetworks = useCallback(async (): Promise<boolean> => {
+    const scanChar = scanCharRef.current;
+    if (!scanChar) return false;
+
+    clearScanFallbackTimer();
+    setIsScanning(true);
+
+    try {
+      await scanChar.writeValue(new TextEncoder().encode("scan"));
+      // Fallback read in case the firmware doesn't notify when the async scan completes.
+      scanFallbackTimerRef.current = window.setTimeout(() => {
+        scanFallbackTimerRef.current = null;
+        void readNetworksFromScanChar().finally(() => {
+          setIsScanning(false);
+        });
+      }, 4500);
+      return true;
+    } catch {
+      // If SCAN_CHAR_UUID is READ-only, simply re-read the cached scan results.
+      await readNetworksFromScanChar();
+      setIsScanning(false);
+      return true;
+    }
+  }, [clearScanFallbackTimer, readNetworksFromScanChar]);
 
   const provisionWifi = useCallback(
     async (ssid: string, password: string): Promise<boolean> => {
@@ -345,6 +552,9 @@ export const useBleProvisioning = () => {
     isConnected,
     isConnecting,
     isProvisioning,
+    isScanning,
+    hasScanSupport,
+    networks,
     isWifiConnected,
     isBluetoothSupported,
     deviceName,
@@ -352,6 +562,7 @@ export const useBleProvisioning = () => {
     status,
     connect,
     disconnect,
+    rescanNetworks,
     provisionWifi,
     reset,
   };
