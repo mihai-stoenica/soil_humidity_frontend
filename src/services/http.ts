@@ -55,10 +55,25 @@ const fetchData = async (
     };
   }
 
+  const contentType = response.headers.get("content-type") ?? "";
+  let data;
+  if (contentType.includes("application/json")) {
+    data = await response.json();
+  } else {
+    const text = await response.text();
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = text;
+      }
+    }
+  }
+
   return {
     isError: false,
     code: response.status,
-    data: await response.json(),
+    data,
   };
 };
 

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { get, post } from "../../services/http.ts";
+import type { MouseEvent } from "react";
+import { AlertCircle, Trash2 } from "lucide-react";
+import { del, get, post } from "../../services/http.ts";
 import type { Preset } from "../../types/Preset.ts";
 
 type FormProps = {
@@ -17,6 +19,8 @@ const PresetMenu = ({ id, onSave, activePreset }: FormProps) => {
   const [steps, setSteps] = useState("");
   const [delay, setDelay] = useState("");
   const [presets, setPresets] = useState<Preset[]>();
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const apiUrl = import.meta.env.VITE_API_BASE_URL;
 
@@ -28,12 +32,41 @@ const PresetMenu = ({ id, onSave, activePreset }: FormProps) => {
   }, [apiUrl, id]);
 
   const setActive = async (presetId: number) => {
+    setError(null);
     const response = await post(
       `${apiUrl}/presets/device/${id}/preset/${presetId}`,
       {},
     );
     if (!response.isError) {
       await onSave();
+    } else if (response.message) {
+      setError(response.message);
+    }
+  };
+
+  const handleDeletePreset = async (
+    e: MouseEvent<HTMLButtonElement>,
+    presetId: number,
+  ) => {
+    e.stopPropagation();
+    if (!id || deletingId !== null) return;
+
+    setDeletingId(presetId);
+    setError(null);
+    try {
+      const response = await del(
+        `${apiUrl}/presets/device/${id}/preset/${presetId}`,
+      );
+      if (!response.isError) {
+        await fetchPresets();
+        onSave();
+      } else {
+        setError(response.message || "Failed to delete preset.");
+      }
+    } catch {
+      setError("Network error while deleting preset.");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -51,6 +84,7 @@ const PresetMenu = ({ id, onSave, activePreset }: FormProps) => {
   const handleSubmit = async () => {
     if (!wateringTime || !pattern || !name) return;
 
+    setError(null);
     const preset =
       pattern === "step"
         ? {
@@ -69,6 +103,8 @@ const PresetMenu = ({ id, onSave, activePreset }: FormProps) => {
     if (!response.isError) {
       fetchPresets();
       onSave();
+    } else if (response.message) {
+      setError(response.message);
     }
   };
 
@@ -78,8 +114,15 @@ const PresetMenu = ({ id, onSave, activePreset }: FormProps) => {
       <fieldset className="fieldset bg-base-100 border-base-300 rounded-box w-full border p-4 shadow-lg flex flex-col items-center">
         <legend className="fieldset-legend">Presets</legend>
 
+        {error && (
+          <div className="alert alert-error text-sm py-2 mb-3 w-full">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
         {presets ? (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto w-full">
             <table className="table table-compact w-full border">
               <thead>
                 <tr>
@@ -88,12 +131,14 @@ const PresetMenu = ({ id, onSave, activePreset }: FormProps) => {
                   <th className="text-center truncate max-w-20">Pattern</th>
                   <th className="text-center truncate max-w-20">Steps</th>
                   <th className="text-center truncate max-w-20">Delay(s)</th>
+                  <th className="text-center w-10"></th>
                 </tr>
               </thead>
               <tbody>
                 {presets?.map((p) => (
                   <tr
-                    className={activePreset === p.id ? "bg-success" : ""}
+                    key={p.id}
+                    className={`cursor-pointer ${activePreset === p.id ? "bg-success" : ""}`}
                     onClick={() => setActive(p.id)}
                   >
                     <td className="text-center">{p.name}</td>
@@ -104,6 +149,22 @@ const PresetMenu = ({ id, onSave, activePreset }: FormProps) => {
                     </td>
                     <td className="text-center">
                       {p.pattern === "step" ? p.delay : "-"}
+                    </td>
+                    <td className="text-center">
+                      <button
+                        type="button"
+                        onClick={(e) => void handleDeletePreset(e, p.id)}
+                        disabled={deletingId !== null}
+                        className="btn btn-ghost btn-xs btn-square text-error hover:bg-error/15"
+                        title={`Delete ${p.name || "preset"}`}
+                        aria-label={`Delete ${p.name || "preset"}`}
+                      >
+                        {deletingId === p.id ? (
+                          <span className="loading loading-spinner loading-xs"></span>
+                        ) : (
+                          <Trash2 className="w-4 h-4" />
+                        )}
+                      </button>
                     </td>
                   </tr>
                 ))}

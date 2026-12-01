@@ -178,7 +178,11 @@ const DeviceDetails = () => {
             </div>
             <div className="flex gap-2">
               <button
+                type="button"
+                disabled={!device.connected}
+                title={!device.connected ? "Device is offline" : undefined}
                 onClick={() => {
+                  if (!device.connected) return;
                   client?.publish({
                     destination: "/app/user",
                     body: JSON.stringify({
