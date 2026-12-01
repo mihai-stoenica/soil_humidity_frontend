@@ -39,10 +39,19 @@ const fetchData = async (
     };
   }
   if (response.status >= 400) {
+    let message = response.statusText || "Request failed";
+    try {
+      const errorData = await response.json();
+      if (typeof errorData?.message === "string" && errorData.message.trim()) {
+        message = errorData.message;
+      }
+    } catch {
+      // Fall back to statusText if the error response is not valid JSON
+    }
     return {
       isError: true,
       code: response.status,
-      message: (await response.json()).message,
+      message,
     };
   }
 

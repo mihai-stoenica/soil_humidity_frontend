@@ -14,6 +14,9 @@ import type {
   BleWifiNetwork,
   UseBleProvisioningReturn,
 } from "../../hooks/useBleProvisioning.ts";
+import type { DeviceClaimRequest } from "../../types/Device.ts";
+import type { GeocodingResult } from "../../types/Location.ts";
+import LocationPicker from "./LocationPicker.tsx";
 import WifiNetworkPicker from "./WifiNetworkPicker.tsx";
 
 interface AddDeviceModalProps {
@@ -35,6 +38,9 @@ const AddDeviceModal = ({
     secret: "",
     w_time: "0",
   });
+  const [selectedLocation, setSelectedLocation] =
+    useState<GeocodingResult | null>(null);
+  const [locationError, setLocationError] = useState(false);
   const [ssid, setSsid] = useState("");
   const [wifiPassword, setWifiPassword] = useState("");
   const [showWifiPassword, setShowWifiPassword] = useState(false);
@@ -54,6 +60,8 @@ const AddDeviceModal = ({
 
   const handleClose = () => {
     setError(null);
+    setLocationError(false);
+    setSelectedLocation(null);
     setManualMode(false);
     setManualSsidMode(false);
     setSsid("");
@@ -62,6 +70,11 @@ const AddDeviceModal = ({
     setFormData({ name: "", apiKey: "", secret: "", w_time: "0" });
     ble.reset();
     onClose();
+  };
+
+  const handleSelectLocation = (location: GeocodingResult | null) => {
+    setSelectedLocation(location);
+    setLocationError(false);
   };
 
   const handleSelectNetwork = (network: BleWifiNetwork) => {
@@ -82,8 +95,17 @@ const AddDeviceModal = ({
 
   const handleClaimSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+
+    const locationId = selectedLocation?.id ?? null;
+    if (locationId === null || locationId <= 0) {
+      setLocationError(true);
+      setError("Please select a city from the search suggestions.");
+      return;
+    }
+
     setLoading(true);
     setError(null);
+    setLocationError(false);
 
     const apiKey = manualMode
       ? formData.apiKey
@@ -92,25 +114,40 @@ const AddDeviceModal = ({
       ? formData.secret
       : (ble.deviceKeys?.secret ?? "");
 
+    const payload: DeviceClaimRequest = {
+      name: formData.name,
+      apiKey,
+      watering_time: parseInt(formData.w_time, 10) || 0,
+      secret,
+      locationId: Number(locationId),
+    };
+
     try {
-      const response = await post(`${apiUrl}/devices/claim`, {
-        name: formData.name,
-        apiKey,
-        watering_time: parseInt(formData.w_time, 10) || 0,
-        secret,
-      });
+      const response = await post(`${apiUrl}/devices/claim`, payload);
       if (!response.isError) {
         onSuccess();
         handleClose();
       } else {
-        setError(response.message);
+        const errorMessage =
+          response.message || "Failed to register device. Please try again.";
+        setError(errorMessage);
+        if (
+          response.code === 400 &&
+          errorMessage.toLowerCase().includes("location")
+        ) {
+          setLocationError(true);
+        }
       }
+    } catch {
+      setError("Network error while registering device. Please try again.");
     } finally {
       setLoading(false);
     }
   };
 
   if (!isOpen) return null;
+
+  const isLocationValid = selectedLocation !== null && selectedLocation.id > 0;
 
   const showClaimForm = manualMode || ble.step === "claim";
   const showWifiForm =
@@ -213,6 +250,14 @@ const AddDeviceModal = ({
                 </>
               )}
 
+              <LocationPicker
+                inputId="device-location"
+                selectedLocation={selectedLocation}
+                onSelectLocation={handleSelectLocation}
+                disabled={loading}
+                hasError={locationError}
+              />
+
               <div className="form-control w-full">
                 <label className="label" htmlFor="watering-time">
                   <span className="label-text">Default watering time(s)</span>
@@ -242,7 +287,7 @@ const AddDeviceModal = ({
                 <button
                   type="submit"
                   className="btn btn-success px-2"
-                  disabled={loading}
+                  disabled={loading || !isLocationValid}
                 >
                   {loading ? (
                     <span className="loading loading-spinner loading-sm"></span>
